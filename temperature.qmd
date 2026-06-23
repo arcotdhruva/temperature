@@ -1,0 +1,261 @@
+---
+title: "Daily Maximum Temperatures"
+format: html
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| cache: true
+
+library(rnoaa)
+library(tidyverse)
+library(lubridate)
+
+STATION    <- "USW00024229"
+CITY_LABEL <- "Portland"
+START_YEAR <- 1979
+END_YEAR   <- 2021
+
+HIGHLIGHT_DATES <- c("2021-06-26", "2021-06-27", "2021-06-28")
+HIGHLIGHT_LABEL <- "Last 3 days"
+
+raw <- ghcnd_search(
+  stationid = STATION,
+  var       = "TMAX",
+  date_min  = paste0(START_YEAR, "-01-01"),
+  date_max  = paste0(END_YEAR,   "-12-31")
+)
+
+df <- raw$tmax |>
+  transmute(
+    date   = as.Date(date),
+    doy    = as.Date(format(date, "2000-%m-%d")),
+    tmax_f = (tmax / 10) * 9/5 + 32
+  ) |>
+  filter(!is.na(tmax_f))
+
+highlight <- df |> filter(date %in% as.Date(HIGHLIGHT_DATES))
+
+month_breaks <- as.Date(paste0("2000-", sprintf("%02d", 1:12), "-15"))
+month_labels <- c("Jan.", "Feb.", "March", "April", "May", "June",
+                  "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
+
+ggplot(df, aes(x = doy, y = tmax_f)) +
+  geom_point(color = "grey60", alpha = 0.35, size = 0.8, shape = 16) +
+  geom_smooth(method = "loess", se = FALSE, color = "#2166ac",
+              linewidth = 1, span = 0.3) +
+  geom_point(data = highlight, color = "#8B2500", size = 3.5, shape = 16) +
+  annotate("text",
+    x = min(highlight$doy) + 5, y = max(highlight$tmax_f) + 3,
+    label = HIGHLIGHT_LABEL, color = "#8B2500",
+    size = 4.5, fontface = "bold", hjust = 0) +
+  scale_x_date(breaks = month_breaks, labels = month_labels, expand = c(0.01, 0)) +
+  scale_y_continuous(breaks = seq(20, 120, by = 20), limits = c(10, 125), expand = c(0, 0)) +
+  labs(
+    title    = paste0("Four Decades of Daily Heat: ", CITY_LABEL, ", ", START_YEAR, "\u2013", END_YEAR),
+    subtitle = "Degrees Fahrenheit \u2014 blue line shows seasonal trend",
+    x = NULL, y = NULL
+  ) +
+  theme_minimal(base_family = "sans") +
+  theme(
+    plot.title         = element_text(face = "bold", size = 14, hjust = 0),
+    plot.subtitle      = element_text(size = 9, color = "grey40", margin = margin(b = 10)),
+    panel.grid.major.y = element_line(color = "grey88", linewidth = 0.4),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    axis.text.x        = element_text(size = 9, color = "grey30"),
+    axis.text.y        = element_text(size = 9, color = "grey30"),
+    axis.ticks.x       = element_line(color = "grey60"),
+    axis.ticks.length  = unit(4, "pt"),
+    plot.margin        = margin(12, 16, 12, 12)
+  )
+```
+
+```{r}
+#| cache: true
+
+# North America bounding box
+na_stations <- ghcnd_stations() |>
+  filter(
+    latitude  >= 15,  latitude  <= 72,
+    longitude >= -168, longitude <= -52,
+    last_year >= END_YEAR,
+    first_year <= START_YEAR
+  )
+
+# Sample 20 stations so the download doesn't take forever
+set.seed(42)
+sampled <- na_stations |> slice_sample(n = 20)
+
+na_raw <- map(sampled$id, function(sid) {
+  tryCatch(
+    ghcnd_search(sid, var = "TMAX",
+                 date_min = paste0(START_YEAR, "-01-01"),
+                 date_max = paste0(END_YEAR,   "-12-31"))$tmax,
+    error = function(e) NULL
+  )
+}) |> compact() |> bind_rows()
+
+na_df <- na_raw |>
+  transmute(
+    date   = as.Date(date),
+    doy    = as.Date(format(date, "2000-%m-%d")),
+    tmax_f = (tmax / 10) * 9/5 + 32
+  ) |>
+  filter(!is.na(tmax_f))
+
+ggplot(na_df, aes(x = doy, y = tmax_f)) +
+  geom_point(color = "grey60", alpha = 0.15, size = 0.5, shape = 16) +
+  scale_x_date(breaks = month_breaks, labels = month_labels, expand = c(0.01, 0)) +
+  scale_y_continuous(breaks = seq(-40, 120, by = 20), limits = c(-50, 130), expand = c(0, 0)) +
+  labs(
+    title    = paste0("Daily maximum temperatures across North America, ", START_YEAR, "\u2013", END_YEAR),
+    subtitle = "Degrees Fahrenheit \u2014 sample of 20 stations",
+    x = NULL, y = NULL
+  ) +
+  theme_minimal(base_family = "sans") +
+  theme(
+    plot.title         = element_text(face = "bold", size = 14, hjust = 0),
+    plot.subtitle      = element_text(size = 9, color = "grey40", margin = margin(b = 10)),
+    panel.grid.major.y = element_line(color = "grey88", linewidth = 0.4),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    axis.text.x        = element_text(size = 9, color = "grey30"),
+    axis.text.y        = element_text(size = 9, color = "grey30"),
+    axis.ticks.x       = element_line(color = "grey60"),
+    axis.ticks.length  = unit(4, "pt"),
+    plot.margin        = margin(12, 16, 12, 12)
+  )
+```
+```{r}
+#| label: annual-average
+#| cache: true
+
+annual <- df |>
+  mutate(year = year(date)) |>
+  group_by(year) |>
+  summarise(avg_high = mean(tmax_f, na.rm = TRUE))
+
+ggplot(annual, aes(x = year, y = avg_high)) +
+  geom_line(color = "grey70", linewidth = 0.6) +
+  geom_point(color = "grey50", size = 1.5) +
+  geom_smooth(method = "lm", se = FALSE, color = "#8B2500", linewidth = 1) +
+  labs(
+    title    = paste0("Annual average daily high in ", CITY_LABEL, ", ", START_YEAR, "\u2013", END_YEAR),
+    subtitle = "Degrees Fahrenheit \u2014 red line is linear trend",
+    x = NULL, y = NULL
+  ) +
+  theme_minimal(base_family = "sans") +
+  theme(
+    plot.title         = element_text(face = "bold", size = 14, hjust = 0),
+    plot.subtitle      = element_text(size = 9, color = "grey40", margin = margin(b = 10)),
+    panel.grid.major.y = element_line(color = "grey88", linewidth = 0.4),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    axis.text          = element_text(size = 9, color = "grey30"),
+    plot.margin        = margin(12, 16, 12, 12)
+  )
+```
+
+```{r}
+#| label: record-highs
+#| cache: true
+
+records <- df |>
+  mutate(
+    year   = year(date),
+    decade = paste0(floor(year / 10) * 10, "s")
+  ) |>
+  group_by(doy) |>
+  mutate(running_max = cummax(tmax_f)) |>
+  filter(tmax_f > lag(running_max, default = -Inf)) |>
+  ungroup() |>
+  group_by(decade) |>
+  summarise(n_records = n())
+
+ggplot(records, aes(x = decade, y = n_records)) +
+  geom_col(fill = "grey70") +
+  geom_text(aes(label = n_records), vjust = -0.5, size = 3.5, color = "grey30") +
+  labs(
+    title    = paste0("Record daily highs set per decade in ", CITY_LABEL),
+    subtitle = "A record = highest temp ever recorded on that calendar date up to that point",
+    x = NULL, y = "Number of records set"
+  ) +
+  theme_minimal(base_family = "sans") +
+  theme(
+    plot.title         = element_text(face = "bold", size = 14, hjust = 0),
+    plot.subtitle      = element_text(size = 9, color = "grey40", margin = margin(b = 10)),
+    panel.grid.major.y = element_line(color = "grey88", linewidth = 0.4),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    axis.text          = element_text(size = 9, color = "grey30"),
+    plot.margin        = margin(12, 16, 12, 12)
+  )
+```
+
+```{r}
+#| label: warming-stripes
+#| cache: true
+
+stripes <- df |>
+  mutate(year = year(date)) |>
+  group_by(year) |>
+  summarise(avg_high = mean(tmax_f, na.rm = TRUE))
+
+ggplot(stripes, aes(x = year, y = 1, fill = avg_high)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low      = "#2166ac",
+    mid      = "white",
+    high     = "#b2182b",
+    midpoint = mean(stripes$avg_high)
+  ) +
+  labs(
+    title = paste0("Warming stripes \u2014 ", CITY_LABEL, ", ", START_YEAR, "\u2013", END_YEAR),
+    subtitle = "Each stripe is one year, colored by average daily high"
+  ) +
+  theme_void(base_family = "sans") +
+  theme(
+    plot.title    = element_text(face = "bold", size = 14, hjust = 0, margin = margin(b = 4)),
+    plot.subtitle = element_text(size = 9, color = "grey40", margin = margin(b = 10)),
+    legend.position = "none",
+    plot.margin   = margin(12, 16, 12, 12)
+  )
+```
+```{r}
+#| label: us-setup
+#| cache: true
+
+us_stations <- ghcnd_stations() |>
+  filter(
+    latitude  >= 24,  latitude  <= 49,
+    longitude >= -125, longitude <= -66,
+    last_year >= END_YEAR,
+    first_year <= START_YEAR
+  )
+
+set.seed(42)
+us_sampled <- us_stations |> slice_sample(n = 20)
+
+us_raw <- map(us_sampled$id, function(sid) {
+  tryCatch(
+    ghcnd_search(sid, var = "TMAX",
+                 date_min = paste0(START_YEAR, "-01-01"),
+                 date_max = paste0(END_YEAR,   "-12-31"))$tmax,
+    error = function(e) NULL
+  )
+}) |> compact() |> bind_rows()
+
+us_df <- us_raw |>
+  transmute(
+    date   = as.Date(date),
+    year   = year(date),
+    doy    = as.Date(format(date, "2000-%m-%d")),
+    tmax_f = (tmax / 10) * 9/5 + 32
+  ) |>
+  filter(!is.na(tmax_f))
+```
+
